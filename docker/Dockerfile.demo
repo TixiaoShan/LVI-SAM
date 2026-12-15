@@ -1,0 +1,61 @@
+# LVI-SAM headless demo image (ROS Melodic, CPU only).
+#
+# Build (from the repository root):
+#   docker build -f docker/Dockerfile.demo -t osrr/tixiaoshan__lvi-sam:demo .
+#
+# Get the paper's Handheld dataset (10.3 GB rosbag, authors' Google Drive):
+#   docker/fetch_dataset.sh <data> handheld
+#
+# Run (plays the whole bag through the unmodified LVI-SAM nodes, records the final
+# loop-closure-corrected trajectory and scores it as in the paper's Table II:
+# end-to-end translation/rotation error and RMSE w.r.t. GPS):
+#   docker run --rm --cpus=3 -v <data>:/data:ro -v <out>:/out \
+#       osrr/tixiaoshan__lvi-sam:demo
+#
+# Environment variables: BAG (default /data/handheld.bag), RATE (rosbag play rate, default 0.5), DURATION (seconds of the bag to play),
+# LOOP (true|false, loop closure in the factor graph, default true), OUT_DIR (default /out, else a temp dir).
+# The container prints "[demo] RESULT: PASS|FAIL" at the end.
+#
+# The upstream docker/Dockerfile (CUDA/GL base image, builds only the dependencies) is kept
+# untouched; this file builds the package itself on the plain ROS Melodic perception image.
+
+FROM ros:melodic-perception-bionic
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# Dependencies: Ceres 1.14 (built below) and GTSAM 4.0 from the borglab PPA, as in the README.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       software-properties-common wget ca-certificates \
+       libgoogle-glog-dev libatlas-base-dev libsuitesparse-dev \
+       python-numpy \
+    && add-apt-repository -y ppa:borglab/gtsam-release-4.0 \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends libgtsam-dev libgtsam-unstable-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /opt/thirdparty && cd /opt/thirdparty \
+    && wget -q https://github.com/ceres-solver/ceres-solver/archive/refs/tags/1.14.0.tar.gz \
+    && tar xzf 1.14.0.tar.gz && rm 1.14.0.tar.gz \
+    && mkdir ceres-build && cd ceres-build \
+    && cmake ../ceres-solver-1.14.0 -DCMAKE_BUILD_TYPE=Release \
+       -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DBUILD_BENCHMARKS=OFF \
+    && make -j3 install \
+    && cd / \
+    && rm -rf /opt/thirdparty
+
+# The package itself (the repository root is the build context).
+COPY . /catkin_ws/src/lvi_sam
+RUN source /opt/ros/melodic/setup.bash \
+    && cd /catkin_ws \
+    && catkin_make -DCMAKE_BUILD_TYPE=Release -j3 \
+    && rm -rf /catkin_ws/build
+
+RUN chmod 755 /catkin_ws/src/lvi_sam/docker/demo/*.sh /catkin_ws/src/lvi_sam/docker/demo/*.py \
+    && useradd -m -u 1000 demo \
+    && mkdir -p /out && chown demo:demo /out
+
+ENV OUT_DIR=/out
+USER demo
+WORKDIR /home/demo
+CMD ["/catkin_ws/src/lvi_sam/docker/demo/run_demo.sh"]

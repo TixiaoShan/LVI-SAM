@@ -1,0 +1,14 @@
+<launch>
+    <!-- Headless LVI-SAM: the upstream module_sam.launch (all 7 nodes + image decompression),
+         no rviz / robot_state_publisher, plus a trajectory recorder. -->
+    <arg name="loop" default="true"/>
+    <arg name="out_dir" default="/out"/>
+
+    <include file="$(find lvi_sam)/launch/include/module_sam.launch" />
+
+    <!-- set after the include so that it overrides params_lidar.yaml -->
+    <param name="lvi_sam/loopClosureEnableFlag" type="bool" value="$(arg loop)" />
+
+    <node pkg="lvi_sam" type="traj_recorder.py" name="traj_recorder" args="$(arg out_dir)" output="screen"
+          launch-prefix="python2" />
+</launch>
